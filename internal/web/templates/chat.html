@@ -1,0 +1,133 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.}}</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js"></script>
+<script src="/static/app.js" defer></script>
+</head>
+{{end}}
+
+{{define "index"}}{{template "head" "Служба поддержки — ИИ-помощник"}}
+<body>
+<header class="top">
+  <div class="brand">
+    <strong>Служба поддержки</strong>
+    <span class="muted">ИИ-помощник первой линии</span>
+  </div>
+  <div class="controls">
+    <form method="post" action="/user" class="inline">
+      <label class="muted" for="user">Пользователь</label>
+      <select id="user" name="user" onchange="this.form.submit()">
+        {{range .Users}}<option value="{{.ID}}"{{if eq .ID $.User}} selected{{end}}>{{.ID}} — {{.Hint}}</option>{{end}}
+      </select>
+    </form>
+    <form method="post" action="/new" class="inline">
+      <button type="submit" class="secondary">Новый диалог</button>
+    </form>
+  </div>
+</header>
+<div class="session muted">
+  Сессия <code>{{.SessionID}}</code>{{if .SessionURL}} · <a href="{{.SessionURL}}" target="_blank" rel="noopener">все трейсы диалога в Langfuse</a>{{end}}
+</div>
+
+<main id="messages" class="messages">
+  <div class="msg bot">
+    <div class="text">
+      <p>Здравствуйте! Я помогу с ИТ-вопросами: найду инструкцию в базе знаний, проверю статус заявки,
+      создам новую или передам обращение специалисту.</p>
+      <div class="examples">
+        <button type="button" class="example">Не открываются внутренние сайты через VPN</button>
+        <button type="button" class="example">Что с моей заявкой TCK-1002?</button>
+        <button type="button" class="example">Нужна программа Blender, в каталоге ее нет</button>
+        <button type="button" class="example">Кажется, я ввел пароль на странном сайте из письма</button>
+      </div>
+    </div>
+  </div>
+  {{range .Turns}}{{template "turn" .}}{{end}}
+</main>
+
+<form id="chat-form" class="composer"
+      hx-post="/chat" hx-target="#messages" hx-swap="beforeend"
+      hx-disabled-elt="find textarea, find button"
+      hx-on::before-request="startTurn(this)"
+      hx-on::after-request="endTurn(this, event)">
+  <textarea name="message" rows="2" maxlength="2000" required autofocus
+            placeholder="Опишите проблему. Enter — отправить, Shift+Enter — новая строка"></textarea>
+  <button type="submit">Отправить</button>
+</form>
+</body>
+</html>
+{{end}}
+
+{{define "turn"}}
+<div class="msg user">{{.User}}</div>
+{{template "reply" .}}
+{{end}}
+
+{{define "reply"}}
+<div class="msg bot{{if .Error}} error{{end}}">
+  {{if .Error}}
+  <div class="text"><p>{{.Error}}</p></div>
+  {{else}}
+  <div class="text">{{markdown .Reply.Text}}</div>
+  {{with .Sources}}<div class="sources muted">Источники:{{range $i, $s := .}}{{if $i}},{{end}} <a href="/kb/{{$s}}" target="_blank" rel="noopener">{{$s}}</a>{{end}}</div>{{end}}
+  <details class="meta">
+    <summary>
+      {{with .Reply.Classification}}{{if .Intent}}{{.Intent}}{{if .Category}} · {{.Category}}{{end}} · {{.Priority}} · {{.Sentiment}}{{else}}классификация не удалась{{end}}{{end}}
+      · {{len .Reply.ToolCalls}} {{if eq (len .Reply.ToolCalls) 1}}инструмент{{else}}инструментов{{end}}
+      · {{seconds .Duration}}
+      {{with .Reply.Prompts}}{{with index . 0}}· промпт {{if .Version}}v{{.Version}}{{else}}из кода{{end}}{{end}}{{end}}
+      {{if .Reply.Corrections}}· ответ исправлен{{end}}
+    </summary>
+    {{with .Reply.Corrections}}<div class="tool">Проверка ответа: первый вариант нарушил правила{{range $i, $r := .}}{{if $i}},{{end}} <code>{{$r}}</code>{{end}} — модель ответила повторно (см. internal/agent/guard.go).</div>{{end}}
+    {{range .Reply.ToolCalls}}
+    <div class="tool">
+      <div><code>{{.Name}}</code> <code class="args">{{.Arguments}}</code></div>
+      {{if .Result}}<pre>{{truncate .Result 600}}</pre>{{end}}
+    </div>
+    {{end}}
+    {{with .Reply.Prompts}}<div class="tool">Промпты:{{range $i, $p := .}}{{if $i}},{{end}} <code>{{$p.Name}}</code> {{if $p.Version}}v{{$p.Version}}{{else}}(текст из кода — в Langfuse не найден){{end}}{{end}}</div>{{end}}
+    {{if .TraceURL}}<a href="{{.TraceURL}}" target="_blank" rel="noopener">Открыть трейс в Langfuse</a>{{end}}
+  </details>
+  {{template "feedback" .}}
+  {{end}}
+</div>
+{{end}}
+
+{{define "feedback"}}
+<div class="feedback">
+  <span class="muted">Ответ помог?</span>
+  <button type="button" class="vote{{if eq .Feedback.Value "up"}} chosen{{end}}" title="Помог"
+          hx-post="/feedback?trace_id={{.Reply.TraceID}}&amp;value=up"
+          hx-target="closest .feedback" hx-swap="outerHTML">👍</button>
+  <button type="button" class="vote{{if eq .Feedback.Value "down"}} chosen{{end}}" title="Не помог"
+          hx-post="/feedback?trace_id={{.Reply.TraceID}}&amp;value=down"
+          hx-target="closest .feedback" hx-swap="outerHTML">👎</button>
+  {{if eq .Feedback.Value "down"}}
+    {{if .Feedback.Comment}}
+    <span class="muted">Комментарий: {{.Feedback.Comment}}</span>
+    {{else}}
+    <form class="comment" hx-post="/feedback" hx-target="closest .feedback" hx-swap="outerHTML">
+      <input type="hidden" name="trace_id" value="{{.Reply.TraceID}}">
+      <input type="hidden" name="value" value="down">
+      <input type="text" name="comment" maxlength="500" placeholder="Что было не так? (необязательно)">
+      <button type="submit" class="secondary">Отправить</button>
+    </form>
+    {{end}}
+  {{end}}
+  {{with .FeedbackError}}<span class="error-text">{{.}}</span>{{else}}{{if .Feedback.Value}}<span class="muted">Оценка сохранена в Langfuse</span>{{end}}{{end}}
+</div>
+{{end}}
+
+{{define "kb"}}{{template "head" .Name}}
+<body>
+<header class="top">
+  <div class="brand"><strong>База знаний</strong> <span class="muted">{{.Name}}</span></div>
+</header>
+<main class="article">{{.HTML}}</main>
+</body>
+</html>
+{{end}}
