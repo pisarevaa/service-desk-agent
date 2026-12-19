@@ -4,6 +4,7 @@
 //	go run ./cmd/prompts seed                          # создать недостающие промпты из кода с меткой production
 //	go run ./cmd/prompts show support-agent-system     # текст версии с меткой (-label, по умолчанию production)
 //	go run ./cmd/prompts push support-agent-system -file v2.txt -label staging -m "Короче ответы"
+//	go run ./cmd/prompts label support-agent-system 1 production   # выпуск или откат: метка переезжает на версию 1
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +48,8 @@ func main() {
 		err = show(ctx, api, args)
 	case "push":
 		err = push(ctx, api, args)
+	case "label":
+		err = label(ctx, api, args)
 	default:
 		usage()
 	}
@@ -55,7 +59,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: prompts list | seed | show <name> [-label l] | push <name> -file f [-label l] [-m msg]")
+	fmt.Fprintln(os.Stderr, "usage: prompts list | seed | show <name> [-label l] | push <name> -file f [-label l] [-m msg] | label <name> <version> <label>...")
 	os.Exit(2)
 }
 
@@ -146,5 +150,25 @@ func push(ctx context.Context, api *observability.LangfuseAPI, args []string) er
 		return err
 	}
 	fmt.Printf("%s: создана версия %d, метки %v\n", v.Name, v.Version, v.Labels)
+	return nil
+}
+
+// label ставит метки на версию: метка снимается с версии, где была раньше.
+func label(ctx context.Context, api *observability.LangfuseAPI, args []string) error {
+	if len(args) < 3 {
+		usage()
+	}
+	version, err := strconv.Atoi(args[1])
+	if err != nil || version < 1 {
+		return fmt.Errorf("label: версия должна быть числом, получено %q", args[1])
+	}
+	if slices.Contains(args[2:], "latest") {
+		return errors.New("label: метку latest Langfuse ставит сам")
+	}
+	v, err := api.AddPromptLabels(ctx, args[0], version, args[2:])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: версия %d, метки %v\n", v.Name, v.Version, v.Labels)
 	return nil
 }

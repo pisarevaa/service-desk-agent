@@ -70,6 +70,21 @@ func (c *LangfuseAPI) CreatePrompt(ctx context.Context, p NewPrompt) (PromptVers
 	return raw.decode()
 }
 
+// AddPromptLabels ставит метки на версию промпта. Метки уникальны в пределах промпта: Langfuse снимает их
+// с других версий, а прежние метки этой версии оставляет. Так делается выпуск и откат версии.
+func (c *LangfuseAPI) AddPromptLabels(ctx context.Context, name string, version int, labels []string) (PromptVersion, error) {
+	body, err := json.Marshal(map[string]any{"newLabels": labels})
+	if err != nil {
+		return PromptVersion{}, err
+	}
+	path := fmt.Sprintf("/api/public/v2/prompts/%s/versions/%d", url.PathEscape(name), version)
+	var raw rawPrompt
+	if err := c.do(ctx, http.MethodPatch, path, body, &raw); err != nil {
+		return PromptVersion{}, err
+	}
+	return raw.decode()
+}
+
 // ListPrompts возвращает промпты проекта (до 100).
 func (c *LangfuseAPI) ListPrompts(ctx context.Context) ([]PromptSummary, error) {
 	var resp struct {
