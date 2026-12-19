@@ -59,8 +59,10 @@ type Agent struct {
 
 // Reply — ответ агента на одно сообщение.
 type Reply struct {
-	Text           string
-	TraceID        string
+	Text    string
+	TraceID string
+	// ObservationID — корневое наблюдение трейса: к нему прогон оценки привязывает scores.
+	ObservationID  string
 	Classification Classification
 	ToolCalls      []ToolCall
 	// Prompts — версии промптов, по которым построен ответ (версия 0 — текст из кода).
@@ -131,7 +133,7 @@ func (a *Agent) Handle(ctx context.Context, s session.Info, text string) (reply 
 	reply = &Reply{TraceID: observability.NewTraceID()}
 	ctx = session.With(ctx, s)
 	if a.cfg.Tracer != nil {
-		ctx = a.cfg.Tracer.StartTrace(ctx,
+		opts := []langfuse.TraceOption{
 			langfuse.WithID(reply.TraceID),
 			langfuse.WithName("support-chat"),
 			langfuse.WithSessionID(s.SessionID),
@@ -139,7 +141,11 @@ func (a *Agent) Handle(ctx context.Context, s session.Info, text string) (reply 
 			langfuse.WithRelease(a.cfg.Release),
 			langfuse.WithInput(text),
 			langfuse.WithObservationType(langfuse.ObservationTypeAgent),
-		)
+		}
+		// В прогоне оценки трейс получает environment experiment и атрибуты элемента датасета.
+		opts = append(opts, observability.ExperimentTraceOptions(ctx)...)
+		ctx = observability.MarkExperimentRoot(a.cfg.Tracer.StartTrace(ctx, opts...))
+		reply.ObservationID = observability.RootObservationID(ctx)
 		defer func() {
 			out := ""
 			if reply != nil {

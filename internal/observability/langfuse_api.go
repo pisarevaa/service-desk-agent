@@ -26,13 +26,15 @@ const (
 // ID, Name и дата Timestamp; иначе появляется второй. Поэтому для оценок, которые
 // пользователь может поменять, ID и Timestamp должны быть стабильными.
 type Score struct {
-	ID        string    `json:"id,omitempty"`
-	TraceID   string    `json:"traceId"`
-	Name      string    `json:"name"`
-	Value     any       `json:"value"`
-	DataType  string    `json:"dataType,omitempty"`
-	Comment   string    `json:"comment,omitempty"`
-	Timestamp time.Time `json:"timestamp,omitzero"`
+	ID      string `json:"id,omitempty"`
+	TraceID string `json:"traceId"`
+	// ObservationID — наблюдение внутри трейса; для элемента эксперимента — корневое.
+	ObservationID string    `json:"observationId,omitempty"`
+	Name          string    `json:"name"`
+	Value         any       `json:"value"`
+	DataType      string    `json:"dataType,omitempty"`
+	Comment       string    `json:"comment,omitempty"`
+	Timestamp     time.Time `json:"timestamp,omitzero"`
 }
 
 // ScoreID — стабильный ID score для пары трейс + имя оценки.

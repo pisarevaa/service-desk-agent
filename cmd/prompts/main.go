@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 
 	"service-desk-agent/internal/agent"
 	"service-desk-agent/internal/config"
+	"service-desk-agent/internal/eval"
 	"service-desk-agent/internal/observability"
 )
 
@@ -75,6 +77,7 @@ func list(ctx context.Context, api *observability.LangfuseAPI) error {
 // их могли поменять в интерфейсе Langfuse.
 func seed(ctx context.Context, api *observability.LangfuseAPI) error {
 	defaults := agent.DefaultPrompts()
+	maps.Copy(defaults, eval.DefaultPrompts())
 	names := make([]string, 0, len(defaults))
 	for name := range defaults {
 		names = append(names, name)
@@ -91,7 +94,7 @@ func seed(ctx context.Context, api *observability.LangfuseAPI) error {
 		}
 		v, err := api.CreatePrompt(ctx, observability.NewPrompt{
 			Name: name, Prompt: defaults[name], Labels: []string{"production"},
-			CommitMessage: "Начальная версия из кода (internal/agent/prompts.go)",
+			CommitMessage: "Начальная версия из кода",
 		})
 		if err != nil {
 			return err

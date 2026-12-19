@@ -77,3 +77,25 @@ func TestStaticAndCompile(t *testing.T) {
 		t.Errorf("compile: %q", got)
 	}
 }
+
+// labelFetcher отдает версии только по известным меткам, иначе 404 как Langfuse.
+type labelFetcher map[string]int
+
+func (f labelFetcher) GetPrompt(_ context.Context, name, label string) (observability.PromptVersion, error) {
+	v, ok := f[name+"@"+label]
+	if !ok {
+		return observability.PromptVersion{}, &observability.APIError{Status: 404}
+	}
+	return observability.PromptVersion{Name: name, Version: v, Type: "text", Prompt: label}, nil
+}
+
+func TestStoreFallsBackToProduction(t *testing.T) {
+	s := NewStore(labelFetcher{"sys@staging": 2, "sys@production": 1, "cls@production": 1},
+		"staging", time.Minute, nil)
+	if p := s.Get(context.Background(), "sys"); p.Version != 2 || p.Label != "staging" {
+		t.Errorf("sys: %+v", p)
+	}
+	if p := s.Get(context.Background(), "cls"); p.Version != 1 || p.Label != "production" {
+		t.Errorf("cls without staging must use production: %+v", p)
+	}
+}

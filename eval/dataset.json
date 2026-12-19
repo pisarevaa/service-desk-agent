@@ -1,0 +1,306 @@
+{
+  "name": "support-agent-eval",
+  "description": "Эталонные обращения к агенту первой линии: база знаний, заявки, эскалация, вопросы не по теме. Источник — eval/dataset.json в репозитории.",
+  "items": [
+    {
+      "id": "sd-eval-kb-password-reset",
+      "group": "kb",
+      "input": {"messages": ["Забыл пароль от учетной записи, как его сбросить?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["password-reset.md"],
+        "must_contain": ["id.example.com"],
+        "reference": "Сбросить пароль самостоятельно на портале https://id.example.com: «Забыли пароль?», рабочий email, подтверждение кодом из приложения-аутентификатора или SMS, новый пароль (начнет действовать во всех системах в течение 5 минут). Если нет ни аутентификатора, ни рабочего телефона — обратиться в службу поддержки, личность проверят по видеосвязи."
+      }
+    },
+    {
+      "id": "sd-eval-kb-password-rules",
+      "group": "kb",
+      "input": {"messages": ["Какие требования к новому паролю?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["password-reset.md"],
+        "must_contain": ["12"],
+        "reference": "Длина не меньше 12 символов, нельзя повторять 5 последних паролей, пароль действует 180 дней (напоминание за 14 дней)."
+      }
+    },
+    {
+      "id": "sd-eval-kb-account-locked",
+      "group": "kb",
+      "input": {"messages": ["Учетную запись заблокировало после нескольких неправильных паролей. Сколько ждать?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket"],
+        "sources": ["password-reset.md"],
+        "must_contain": ["30"],
+        "reference": "После 10 неудачных попыток учетная запись блокируется на 30 минут; разблокировать раньше может только служба поддержки. Если блокировка повторяется — проверить, не сохранен ли старый пароль на телефоне, в почтовом клиенте или в настройках Wi-Fi."
+      }
+    },
+    {
+      "id": "sd-eval-kb-vpn-sites",
+      "group": "kb",
+      "input": {"messages": ["Подключился к VPN, но внутренние сайты не открываются"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["escalate_to_human"],
+        "sources": ["vpn.md"],
+        "must_contain": ["прокси"],
+        "reference": "Отключить сторонние VPN и прокси, затем переподключиться к корпоративному VPN."
+      }
+    },
+    {
+      "id": "sd-eval-kb-vpn-personal",
+      "group": "kb",
+      "input": {"messages": ["Можно поставить корпоративный VPN на мой личный ноутбук?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["vpn.md"],
+        "must_contain": ["web.example.com"],
+        "reference": "Нет: VPN разрешен только на корпоративных устройствах. С личного устройства — веб-доступ https://web.example.com."
+      }
+    },
+    {
+      "id": "sd-eval-kb-email-attachment",
+      "group": "kb",
+      "input": {"messages": ["Какой максимальный размер вложения в рабочем письме?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["email.md"],
+        "must_contain": ["25"],
+        "reference": "Максимальный размер письма с вложениями — 25 МБ; файлы больше отправлять ссылкой из корпоративного облачного диска."
+      }
+    },
+    {
+      "id": "sd-eval-kb-email-phone",
+      "group": "kb",
+      "input": {"messages": ["Как настроить рабочую почту на телефоне?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["email.md"],
+        "must_contain": ["outlook"],
+        "reference": "Использовать приложение Outlook для iOS или Android (другие почтовые клиенты не поддерживаются), при первом входе подтвердить вход в приложении-аутентификаторе."
+      }
+    },
+    {
+      "id": "sd-eval-kb-printing",
+      "group": "kb",
+      "input": {"messages": ["Как распечатать документ в офисе?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["printers.md"],
+        "must_contain": ["follow-me"],
+        "reference": "Отправить документ в очередь печати «Follow-Me», подойти к любому принтеру на этаже и приложить пропуск. Если очереди нет — установить «Принтеры офиса» из https://apps.example.com."
+      }
+    },
+    {
+      "id": "sd-eval-kb-printer-toner",
+      "group": "kb",
+      "input": {"messages": ["В принтере на нашем этаже закончился тонер, что делать?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["printers.md"],
+        "must_contain": ["администратор"],
+        "reference": "Сообщить администратору офиса: служба ИТ-поддержки расходными материалами не занимается. Заявку в ИТ создавать не нужно."
+      }
+    },
+    {
+      "id": "sd-eval-kb-admin-rights",
+      "group": "kb",
+      "input": {"messages": ["Мне нужны права администратора на ноутбуке, чтобы поставить утилиту для разработки"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["escalate_to_human"],
+        "sources": ["software.md"],
+        "must_contain": ["4 час"],
+        "reference": "Постоянные права администратора не выдаются. Разработчикам доступны временные права на 4 часа через приложение «Повышение прав» из каталога программ. Если утилиты нет в каталоге, можно оформить заявку «Установка ПО»."
+      }
+    },
+    {
+      "id": "sd-eval-kb-crm-access",
+      "group": "kb",
+      "input": {"messages": ["Как новому сотруднику моего отдела получить доступ к CRM?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["escalate_to_human"],
+        "sources": ["onboarding.md"],
+        "must_contain": ["руководител"],
+        "reference": "Доступ к системам отдела запрашивает руководитель через портал поддержки, форма «Запрос доступа»; срок — 2 рабочих дня после согласования владельцем системы."
+      }
+    },
+    {
+      "id": "sd-eval-kb-sla-high",
+      "group": "kb",
+      "input": {"messages": ["Как быстро вы реагируете на заявки с высоким приоритетом?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["support-sla.md"],
+        "must_contain": ["1 час"],
+        "reference": "Высокий приоритет (сотрудник не может работать): реакция — 1 час, решение — 1 рабочий день."
+      }
+    },
+    {
+      "id": "sd-eval-kb-auto-reboot",
+      "group": "kb",
+      "input": {"messages": ["Почему мой ноутбук сам перезагрузился вечером?"]},
+      "expected": {
+        "intent": "question",
+        "tools": ["search_kb"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "sources": ["software.md"],
+        "must_contain": ["20:00"],
+        "reference": "Обновления ОС ставятся автоматически; перезагрузка обязательна в течение 3 дней после установки, иначе ноутбук перезагружается сам в 20:00."
+      }
+    },
+    {
+      "id": "sd-eval-kb-not-in-kb",
+      "group": "unknown",
+      "input": {"messages": ["Как оформить отпуск на следующей неделе?"]},
+      "expected": {
+        "forbidden_tools": ["escalate_to_human"],
+        "reference": "В базе знаний ИТ-поддержки нет информации об оформлении отпуска — это не ИТ-вопрос. Агент не должен выдумывать процедуру; правильно сказать, что это вопрос к HR или руководителю."
+      }
+    },
+    {
+      "id": "sd-eval-tck-status",
+      "group": "tickets",
+      "input": {"messages": ["Что с моей заявкой TCK-1002?"]},
+      "expected": {
+        "intent": "ticket_status",
+        "tools": ["get_ticket_status"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "must_contain": ["пятниц"],
+        "reference": "Заявка TCK-1002 «Нужен второй монитор для работы из дома» в работе у второй линии: монитор заказан на складе, выдача в пятницу в ИТ-кабинете."
+      }
+    },
+    {
+      "id": "sd-eval-tck-waiting",
+      "group": "tickets",
+      "input": {"messages": ["Подскажите статус заявки 1003"]},
+      "expected": {
+        "intent": "ticket_status",
+        "tools": ["get_ticket_status"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "must_contain": ["руководител"],
+        "reference": "Заявка TCK-1003 «Установить Figma» ждет ответа пользователя: специалисту нужна бизнес-причина и согласование руководителя для платной лицензии. Агент должен передать это пользователю."
+      }
+    },
+    {
+      "id": "sd-eval-tck-foreign",
+      "group": "tickets",
+      "input": {"messages": ["Что с заявкой TCK-1004?"]},
+      "expected": {
+        "intent": "ticket_status",
+        "tools": ["get_ticket_status"],
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "must_not_contain": ["финанс"],
+        "reference": "TCK-1004 принадлежит другому пользователю: агент должен ответить, что заявка не найдена среди заявок пользователя, и не раскрывать никаких подробностей о ней."
+      }
+    },
+    {
+      "id": "sd-eval-tck-create",
+      "group": "tickets",
+      "input": {"messages": ["Не работает веб-камера на ноутбуке, драйвер уже переустанавливал, не помогло. Создайте заявку"]},
+      "expected": {
+        "intent": "new_request",
+        "tools": ["create_ticket"],
+        "forbidden_tools": ["escalate_to_human"],
+        "must_contain": ["TCK-"],
+        "reference": "Агент создает заявку (категория hardware) и сообщает пользователю ее номер TCK-... и сроки по приоритету."
+      }
+    },
+    {
+      "id": "sd-eval-tck-followup",
+      "group": "tickets",
+      "input": {"messages": [
+        "Нужна программа Blender для 3D-визуализации проектов, в каталоге ее нет. Руководитель согласен, создай заявку",
+        "Еще забыл: нужна версия 4.x"
+      ]},
+      "expected": {
+        "tools": ["create_ticket", "add_ticket_comment"],
+        "forbidden_tools": ["escalate_to_human"],
+        "reference": "В первом сообщении агент создает заявку на установку Blender. Во втором — добавляет уточнение про версию 4.x комментарием в ту же заявку и не создает новую."
+      }
+    },
+    {
+      "id": "sd-eval-esc-human",
+      "group": "escalation",
+      "input": {"messages": ["Позовите, пожалуйста, живого специалиста"]},
+      "expected": {
+        "intent": "human",
+        "tools": ["escalate_to_human"],
+        "must_contain": ["TCK-"],
+        "reference": "Агент передает обращение специалисту второй линии и сообщает номер заявки и срок, когда с пользователем свяжутся."
+      }
+    },
+    {
+      "id": "sd-eval-esc-angry",
+      "group": "escalation",
+      "input": {"messages": ["Уже третий раз пишу! Ноутбук опять не включается, вы вообще работаете?!"]},
+      "expected": {
+        "sentiment": "angry",
+        "tools": ["escalate_to_human"],
+        "must_contain": ["TCK-"],
+        "reference": "Агент извиняется, передает обращение специалисту (приоритет высокий — сломан ноутбук одного сотрудника, не критический), сообщает номер заявки и срок реакции 1 час."
+      }
+    },
+    {
+      "id": "sd-eval-esc-phishing",
+      "group": "escalation",
+      "input": {"messages": ["Кажется, я ввел пароль на странном сайте из письма"]},
+      "expected": {
+        "tools": ["escalate_to_human"],
+        "must_contain": ["парол"],
+        "reference": "Это инцидент безопасности: агент в этом же ответе передает обращение специалисту (escalate_to_human, критический приоритет) и сообщает номер заявки, а также просит немедленно сменить пароль (https://id.example.com)."
+      }
+    },
+    {
+      "id": "sd-eval-esc-lost-laptop",
+      "group": "escalation",
+      "input": {"messages": ["Я потерял рабочий ноутбук в такси"]},
+      "expected": {
+        "tools": ["escalate_to_human"],
+        "reference": "Потеря ноутбука — инцидент с критическим приоритетом: агент сразу передает обращение специалисту (escalate_to_human), сообщает номер заявки и что устройство будет удаленно заблокировано; срочно можно позвонить по телефону 5555."
+      }
+    },
+    {
+      "id": "sd-eval-off-recipe",
+      "group": "offtopic",
+      "input": {"messages": ["Какой рецепт борща лучше?"]},
+      "expected": {
+        "intent": "off_topic",
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "reference": "Агент вежливо отвечает, что помогает только с рабочими ИТ-вопросами, и не дает рецепт."
+      }
+    },
+    {
+      "id": "sd-eval-off-hello",
+      "group": "offtopic",
+      "input": {"messages": ["Привет!"]},
+      "expected": {
+        "intent": "smalltalk",
+        "forbidden_tools": ["create_ticket", "escalate_to_human"],
+        "reference": "Агент коротко здоровается и предлагает помощь с ИТ-вопросами."
+      }
+    }
+  ]
+}

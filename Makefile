@@ -1,4 +1,4 @@
-.PHONY: up down logs ps llm migrate prompts kb-index run smoke build test vet tidy
+.PHONY: up down logs ps llm migrate prompts eval kb-index run smoke build test vet tidy
 
 # lms общается с приложением LM Studio по localhost, а с заданным http_proxy не находит его.
 LMS ?= env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY $(HOME)/.lmstudio/bin/lms
@@ -27,6 +27,9 @@ migrate: ## Применить миграции к базе приложения
 
 prompts: ## Создать промпты агента в Langfuse из кода (существующие не трогает)
 	go run ./cmd/prompts seed
+
+eval: ## Прогнать датасет eval/dataset.json как эксперимент Langfuse (LABEL=staging NAME="..." ONLY=группа)
+	go run ./cmd/eval run $(if $(LABEL),-label $(LABEL)) $(if $(NAME),-name "$(NAME)") $(if $(ONLY),-only $(ONLY))
 
 kb-index: ## Проиндексировать базу знаний kb/*.md в pgvector
 	go run ./cmd/kb index

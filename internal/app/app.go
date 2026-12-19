@@ -8,6 +8,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -29,17 +30,26 @@ type App struct {
 	Tickets *tickets.Repo
 	Tracer  *observability.Tracer
 	Pool    *pgxpool.Pool
-	// Langfuse — REST API Langfuse: scores и ссылки на трейсы.
+	// Langfuse — REST API Langfuse: scores, промпты, датасеты, ссылки на трейсы.
 	Langfuse *observability.LangfuseAPI
+	// ChatModel — модель агента (нужна, например, LLM-судье при оценке).
+	ChatModel model.ToolCallingChatModel
+	// Prompts — промпты агента из Langfuse.
+	Prompts *prompts.Store
 }
 
-// New подключается ко всем сервисам и применяет миграции.
+// New загружает настройки, подключается ко всем сервисам и применяет миграции.
 func New(ctx context.Context) (*App, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
 	}
+	return NewWithConfig(ctx, cfg)
+}
 
+// NewWithConfig собирает приложение с готовыми настройками
+// (прогон оценки подменяет базу и метку промптов).
+func NewWithConfig(ctx context.Context, cfg config.Config) (_ *App, err error) {
 	a := &App{Config: cfg}
 	ok := false
 	defer func() {
@@ -63,8 +73,7 @@ func New(ctx context.Context) (*App, error) {
 		log.Printf("migration applied: %s", v)
 	}
 
-	chatModel, err := llm.NewChatModel(ctx, cfg.LLM)
-	if err != nil {
+	if a.ChatModel, err = llm.NewChatModel(ctx, cfg.LLM); err != nil {
 		return nil, err
 	}
 	emb, err := llm.NewEmbedder(ctx, cfg.Embedding)
@@ -87,11 +96,12 @@ func New(ctx context.Context) (*App, error) {
 		return nil, err
 	}
 
+	a.Prompts = prompts.NewStore(a.Langfuse, cfg.Langfuse.PromptLabel, cfg.Langfuse.PromptCacheTTL, agent.DefaultPrompts())
 	a.Agent, err = agent.New(ctx, agent.Config{
-		Model:   chatModel,
+		Model:   a.ChatModel,
 		Tools:   append([]tool.BaseTool{searchTool}, ticketTools...),
 		Memory:  memory.NewInMemory(20, 2*time.Hour),
-		Prompts: prompts.NewStore(a.Langfuse, cfg.Langfuse.PromptLabel, cfg.Langfuse.PromptCacheTTL, agent.DefaultPrompts()),
+		Prompts: a.Prompts,
 		Tracer:  a.Tracer,
 		Release: cfg.Langfuse.Release,
 	})

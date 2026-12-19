@@ -36,25 +36,28 @@ const (
 	attrPromptVersion = "langfuse.observation.prompt.version"
 )
 
-// newPromptLinker — callback-обработчик Eino, который дописывает версию промпта в span генерации.
-// Обработчик Langfuse из eino-ext этого не умеет. Eino вызывает OnStart в обратном порядке
-// регистрации, поэтому этот обработчик регистрируется перед обработчиком Langfuse:
-// к его OnStart в context уже лежит открытый span генерации.
-func newPromptLinker() callbacks.Handler {
+// newSpanEnricher — callback-обработчик Eino, который дописывает в span, созданный обработчиком
+// Langfuse, то, чего тот не умеет: версию промпта у генерации и атрибуты эксперимента у всех span
+// трейса элемента датасета. Eino вызывает OnStart в обратном порядке регистрации, поэтому этот
+// обработчик регистрируется перед обработчиком Langfuse: к его OnStart в context уже лежит
+// открытый span компонента.
+func newSpanEnricher() callbacks.Handler {
 	return callbacks.NewHandlerBuilder().
 		OnStartFn(func(ctx context.Context, info *callbacks.RunInfo, _ callbacks.CallbackInput) context.Context {
-			if info == nil || info.Component != components.ComponentOfChatModel {
+			span := trace.SpanFromContext(ctx)
+			if !span.IsRecording() {
 				return ctx
 			}
-			ref, ok := PromptFrom(ctx)
-			if !ok || ref.Name == "" || ref.Version <= 0 {
-				return ctx
+			attrs := experimentAttributes(ctx)
+			if info != nil && info.Component == components.ComponentOfChatModel {
+				if ref, ok := PromptFrom(ctx); ok && ref.Name != "" && ref.Version > 0 {
+					attrs = append(attrs,
+						attribute.String(attrPromptName, ref.Name),
+						attribute.Int(attrPromptVersion, ref.Version))
+				}
 			}
-			if span := trace.SpanFromContext(ctx); span.IsRecording() {
-				span.SetAttributes(
-					attribute.String(attrPromptName, ref.Name),
-					attribute.Int(attrPromptVersion, ref.Version),
-				)
+			if len(attrs) > 0 {
+				span.SetAttributes(attrs...)
 			}
 			return ctx
 		}).

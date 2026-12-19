@@ -14,6 +14,9 @@ import (
 	"service-desk-agent/internal/observability"
 )
 
+// ProductionLabel — метка рабочих версий промптов.
+const ProductionLabel = "production"
+
 // Prompt — текст промпта и его происхождение.
 type Prompt struct {
 	Name    string
@@ -75,7 +78,8 @@ func NewStore(f Fetcher, label string, ttl time.Duration, fallbacks map[string]s
 // Static — хранилище только с локальными текстами (для тестов и работы без Langfuse).
 func Static(texts map[string]string) *Store { return NewStore(nil, "", 0, texts) }
 
-// Get возвращает промпт и никогда не падает: свежий кэш → Langfuse → устаревший кэш → текст из кода.
+// Get возвращает промпт и никогда не падает: свежий кэш → Langfuse (метка store, при ее отсутствии
+// у промпта — production) → устаревший кэш → текст из кода.
 // Неудачная попытка тоже запоминается на TTL, чтобы недоступный Langfuse не тормозил каждый ответ.
 func (s *Store) Get(ctx context.Context, name string) Prompt {
 	if s.fetcher == nil {
@@ -99,7 +103,7 @@ func (s *Store) Get(ctx context.Context, name string) Prompt {
 			log.Printf("prompts: %s: %v; использую текст из кода (создать в Langfuse: make prompts)", name, err)
 		}
 	} else if ok && cached.prompt.Version != p.Version {
-		log.Printf("prompts: %s: версия %d → %d (метка %s)", name, cached.prompt.Version, p.Version, s.label)
+		log.Printf("prompts: %s: версия %d → %d (метка %s)", name, cached.prompt.Version, p.Version, p.Label)
 	}
 
 	s.mu.Lock()
@@ -111,9 +115,16 @@ func (s *Store) Get(ctx context.Context, name string) Prompt {
 func (s *Store) fetch(ctx context.Context, name string) (Prompt, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.timeout)
 	defer cancel()
-	v, err := s.fetcher.GetPrompt(ctx, name, s.label)
+	label := s.label
+	v, err := s.fetcher.GetPrompt(ctx, name, label)
+	// Экспериментальная метка (например staging) может быть только у части промптов:
+	// для остальных берем production, а не текст из кода.
+	if err != nil && observability.IsNotFound(err) && label != "" && label != ProductionLabel {
+		label = ProductionLabel
+		v, err = s.fetcher.GetPrompt(ctx, name, label)
+	}
 	if err != nil {
 		return Prompt{}, err
 	}
-	return Prompt{Name: v.Name, Version: v.Version, Label: s.label, Text: v.Prompt}, nil
+	return Prompt{Name: v.Name, Version: v.Version, Label: label, Text: v.Prompt}, nil
 }
