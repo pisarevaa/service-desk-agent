@@ -28,6 +28,8 @@ type App struct {
 	Tickets *tickets.Repo
 	Tracer  *observability.Tracer
 	Pool    *pgxpool.Pool
+	// Langfuse — REST API Langfuse: scores и ссылки на трейсы.
+	Langfuse *observability.LangfuseAPI
 }
 
 // New подключается ко всем сервисам и применяет миграции.
@@ -48,6 +50,7 @@ func New(ctx context.Context) (*App, error) {
 	if a.Tracer, err = observability.SetupLangfuse(ctx, cfg.Langfuse); err != nil {
 		return nil, err
 	}
+	a.Langfuse = observability.NewLangfuseAPI(cfg.Langfuse)
 	if a.Pool, err = db.Open(ctx, cfg.DB.URL); err != nil {
 		return nil, err
 	}

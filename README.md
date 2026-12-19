@@ -20,8 +20,20 @@ make migrate                # создать таблицы и демо-заяв
 make kb-index               # загрузить статьи kb/*.md в pgvector (повторный запуск пересчитывает только изменения)
 make smoke                  # один запрос к модели, трейс уходит в Langfuse (go run ./cmd/smoke -stream — потоком)
 go run ./cmd/chat           # консольный чат с агентом (go run ./cmd/chat -m "..." -m "..." — сценарий)
-make run                    # HTTP-сервер на :8088 (пока только /healthz)
+make run                    # веб-чат: http://localhost:8088
 ```
+
+## Веб-чат
+
+- В шапке выбирается демо-пользователь (`demo-user` — заявки TCK-1001…1003, `other-user` — TCK-1004)
+  и начинается новый диалог. Пользователь и сессия хранятся в cookies и попадают в трейс
+  (`userId`, `sessionId`): в Langfuse все сообщения диалога видны на странице сессии, ссылка — в шапке.
+- Под ответом: источники из базы знаний (ссылки на `/kb/<статья>.md`), а в раскрывающемся блоке —
+  классификация, вызовы инструментов с результатами, время ответа и ссылка на трейс.
+- 👍/👎 отправляют в Langfuse score `user_feedback` (BOOLEAN), после 👎 можно добавить комментарий.
+  Повторная оценка перезаписывает прежнюю: у score стабильные ID, имя и время.
+- Классификация обращения уходит в Langfuse категориальными scores `intent`, `category`, `priority`,
+  `sentiment` — по ним можно фильтровать трейсы.
 
 Langfuse: http://localhost:3000, вход — `admin@example.com` / `changeme-local`.
 Организация, проект `service-desk-agent` и API-ключи создаются автоматически
@@ -43,7 +55,7 @@ Langfuse: http://localhost:3000, вход — `admin@example.com` / `changeme-lo
 ## Структура
 
 ```
-cmd/server         HTTP-сервер агента
+cmd/server         веб-чат с агентом (HTMX)
 cmd/chat           консольный чат с агентом
 cmd/smoke          проверка связки модель → Langfuse
 cmd/kb             индексация базы знаний и поиск: kb index | kb search "..." | kb tool "..."
@@ -60,7 +72,8 @@ internal/tickets   заявки: хранилище и инструменты ge
 internal/session   пользователь и диалог в context (инструменты не доверяют ID от модели)
 internal/dbtest    временные базы для интеграционных тестов
 internal/llm       chat-модель (с отделением <think>) и embedding-модель
-internal/observability  Langfuse callback handler для Eino (OpenTelemetry)
+internal/observability  Langfuse: callback handler для Eino (OpenTelemetry) и REST-клиент для scores
+internal/web       веб-чат: обработчики, шаблоны, статика (htmx 2.0.11 лежит в репозитории)
 ```
 
 Тесты: `make test`. Интеграционные тесты создают временные базы в app-db, поэтому нужен `make up`;

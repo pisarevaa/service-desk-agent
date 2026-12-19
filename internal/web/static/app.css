@@ -1,0 +1,111 @@
+:root {
+  --bg: #f5f6f8;
+  --panel: #ffffff;
+  --text: #1d2330;
+  --muted: #6b7385;
+  --accent: #2f6fed;
+  --accent-soft: #e8f0fe;
+  --border: #e2e5eb;
+  --error: #c0392b;
+  --radius: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; padding-bottom: 120px; }
+a { color: var(--accent); }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+.muted { color: var(--muted); font-size: 0.9em; }
+
+.top {
+  position: sticky; top: 0; z-index: 2;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 12px 24px; background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; flex-direction: column; }
+.controls { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.inline { display: flex; gap: 8px; align-items: center; margin: 0; }
+.session { max-width: 860px; margin: 10px auto 0; padding: 0 24px; }
+
+select, input[type="text"], textarea {
+  font: inherit; color: inherit;
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; background: var(--panel);
+}
+button {
+  font: inherit; cursor: pointer;
+  border: 1px solid var(--accent); border-radius: 10px; padding: 8px 14px;
+  background: var(--accent); color: #fff;
+}
+button.secondary { background: var(--panel); color: var(--accent); }
+button:disabled, textarea:disabled { opacity: 0.6; cursor: wait; }
+
+.messages {
+  max-width: 860px; margin: 0 auto; padding: 16px 24px;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.msg {
+  max-width: 85%; padding: 10px 14px; border-radius: var(--radius);
+  line-height: 1.45; overflow-wrap: anywhere;
+}
+.msg.user {
+  align-self: flex-end; background: var(--accent); color: #fff;
+  border-bottom-right-radius: 4px; white-space: pre-wrap;
+}
+.msg.bot {
+  align-self: flex-start; background: var(--panel); border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+.msg.bot.error { border-color: var(--error); color: var(--error); }
+.msg .text > :first-child { margin-top: 0; }
+.msg .text > :last-child { margin-bottom: 0; }
+.msg .text ul, .msg .text ol { padding-left: 22px; }
+
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+button.example {
+  background: var(--accent-soft); color: var(--accent); border-color: transparent;
+  padding: 6px 10px; font-size: 0.9em;
+}
+
+.sources { margin-top: 8px; }
+.meta { margin-top: 8px; font-size: 0.85em; color: var(--muted); }
+.meta summary { cursor: pointer; }
+.meta .tool { margin: 8px 0; }
+.meta .args { color: var(--text); }
+.meta pre {
+  margin: 4px 0 0; padding: 8px; max-height: 220px; overflow: auto;
+  background: var(--bg); border-radius: 8px; white-space: pre-wrap; font-size: 0.95em;
+}
+
+.feedback { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+button.vote {
+  background: transparent; border: 1px solid var(--border); padding: 2px 8px; font-size: 1em;
+}
+button.vote.chosen { background: var(--accent-soft); border-color: var(--accent); }
+.feedback .comment { display: flex; gap: 6px; flex: 1 1 100%; margin: 4px 0 0; }
+.feedback .comment input { flex: 1; }
+.error-text { color: var(--error); font-size: 0.9em; }
+
+.pending { color: var(--muted); }
+.dots i {
+  display: inline-block; width: 6px; height: 6px; margin-right: 3px; border-radius: 50%;
+  background: var(--muted); animation: blink 1.2s infinite ease-in-out;
+}
+.dots i:nth-child(2) { animation-delay: 0.2s; }
+.dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+
+.composer {
+  position: fixed; bottom: 0; left: 0; right: 0;
+  display: flex; gap: 10px; align-items: flex-end;
+  padding: 14px max(24px, calc((100% - 860px) / 2 + 24px));
+  background: var(--panel); border-top: 1px solid var(--border);
+}
+.composer textarea { flex: 1; resize: vertical; min-height: 46px; max-height: 200px; }
+
+.article {
+  max-width: 760px; margin: 24px auto; padding: 24px 32px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); line-height: 1.55;
+}

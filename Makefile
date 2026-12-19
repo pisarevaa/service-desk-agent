@@ -1,6 +1,7 @@
 .PHONY: up down logs ps llm migrate kb-index run smoke build test vet tidy
 
-LMS ?= $(HOME)/.lmstudio/bin/lms
+# lms общается с приложением LM Studio по localhost, а с заданным http_proxy не находит его.
+LMS ?= env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY $(HOME)/.lmstudio/bin/lms
 LLM_MODEL_KEY ?= google/gemma-3-12b
 EMBED_MODEL_KEY ?= text-embedding-multilingual-e5-base
 

@@ -1,5 +1,4 @@
-// Команда server запускает HTTP-сервер агента.
-// Пока это каркас: только /healthz. Чат и агент появятся на следующих этапах.
+// Команда server запускает веб-чат с агентом: http://localhost:8088 (адрес задает HTTP_ADDR).
 package main
 
 import (
@@ -11,8 +10,8 @@ import (
 	"syscall"
 	"time"
 
-	"service-desk-agent/internal/config"
-	"service-desk-agent/internal/observability"
+	"service-desk-agent/internal/app"
+	"service-desk-agent/internal/web"
 )
 
 func main() {
@@ -25,37 +24,41 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-
-	tracer, err := observability.SetupLangfuse(ctx, cfg.Langfuse)
+	a, err := app.New(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := tracer.Shutdown(shutdownCtx); err != nil {
-			log.Printf("flush langfuse: %v", err)
+		if err := a.Close(); err != nil {
+			log.Print(err)
 		}
 	}()
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte("ok"))
-	})
+	cfg := web.Config{Agent: a.Agent, Scorer: a.Langfuse}
+	// Ссылки на трейсы — приятный бонус: без ID проекта чат работает и без них.
+	if projectID, err := a.Langfuse.ProjectID(ctx); err != nil {
+		log.Printf("langfuse project id: %v (ссылок на трейсы не будет)", err)
+	} else {
+		cfg.TraceURL = func(id string) string { return a.Langfuse.TraceURL(projectID, id) }
+		cfg.SessionURL = func(id string) string { return a.Langfuse.SessionURL(projectID, id) }
+	}
+	handler, err := web.New(cfg)
+	if err != nil {
+		return err
+	}
+	defer handler.Wait()
 
 	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           mux,
+		Addr:              a.Config.HTTPAddr,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		// Ответ агента на локальной модели занимает до минуты.
+		WriteTimeout: 4 * time.Minute,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("listening on %s", cfg.HTTPAddr)
+		log.Printf("веб-чат: http://localhost%s", a.Config.HTTPAddr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
