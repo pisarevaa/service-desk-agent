@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,9 @@ type Reply struct {
 	ToolCalls      []ToolCall
 	// Prompts — версии промптов, по которым построен ответ (версия 0 — текст из кода).
 	Prompts []observability.PromptRef
+	// Corrections — правила проверки ответа, которые нарушил первый вариант (см. guard.go);
+	// после них модель отвечала повторно.
+	Corrections []string
 }
 
 // ToolCall — вызов инструмента за время ответа.
@@ -178,7 +182,11 @@ func (a *Agent) Handle(ctx context.Context, s session.Info, text string) (reply 
 	msgs = append(msgs, history...)
 	msgs = append(msgs, schema.UserMessage(text))
 
-	final, calls, err := a.run(observability.WithPrompt(ctx, sysPrompt.Ref()), msgs)
+	agentCtx := observability.WithPrompt(ctx, sysPrompt.Ref())
+	final, calls, transcript, err := a.run(agentCtx, msgs)
+	if err == nil && final != fallbackReply {
+		final, calls, err = a.correct(agentCtx, reply, msgs, transcript, final, calls, text, historyText(history, text))
+	}
 	reply.ToolCalls = calls
 	if err != nil {
 		return nil, err
@@ -189,13 +197,44 @@ func (a *Agent) Handle(ctx context.Context, s session.Info, text string) (reply 
 	return reply, nil
 }
 
-// run запускает ReAct-цикл и собирает финальный ответ и вызовы инструментов.
-func (a *Agent) run(ctx context.Context, msgs []*schema.Message) (string, []ToolCall, error) {
+// correct проверяет ответ правилами из guard.go. При нарушении модель получает замечание вместе
+// со всем ходом первой попытки (вызовы инструментов и их результаты) и отвечает еще раз — один раз.
+// Ответ повторной попытки не перепроверяется: если он тоже нарушает правила, это видно в логе и в оценке.
+func (a *Agent) correct(ctx context.Context, reply *Reply, msgs, transcript []*schema.Message,
+	final string, calls []ToolCall, userText, known string) (string, []ToolCall, error) {
+	issues := checkReply(reply.Classification, calls, final, userText, known)
+	if len(issues) == 0 {
+		return final, calls, nil
+	}
+	for _, c := range issues {
+		reply.Corrections = append(reply.Corrections, c.Rule)
+	}
+	log.Printf("agent: ответ нарушает правила %v, повторная попытка", reply.Corrections)
+
+	retry := slices.Concat(msgs, transcript, []*schema.Message{correctionMessage(issues)})
+	final2, calls2, _, err := a.run(ctx, retry)
+	calls = append(calls, calls2...)
+	if err != nil {
+		return "", calls, err
+	}
+	if final2 == fallbackReply {
+		return final, calls, nil
+	}
+	if rest := checkReply(reply.Classification, calls, final2, userText, known); len(rest) > 0 {
+		log.Printf("agent: после повторной попытки остались нарушения: %v", rest[0].Rule)
+	}
+	return final2, calls, nil
+}
+
+// run запускает ReAct-цикл и собирает финальный ответ, вызовы инструментов
+// и все сообщения хода (для повторной попытки).
+func (a *Agent) run(ctx context.Context, msgs []*schema.Message) (string, []ToolCall, []*schema.Message, error) {
 	iter := a.runner.Run(ctx, msgs)
 
 	var (
-		final string
-		calls []ToolCall
+		final      string
+		calls      []ToolCall
+		transcript []*schema.Message
 	)
 	for {
 		event, ok := iter.Next()
@@ -205,17 +244,18 @@ func (a *Agent) run(ctx context.Context, msgs []*schema.Message) (string, []Tool
 		if event.Err != nil {
 			if errors.Is(event.Err, adk.ErrExceedMaxIterations) {
 				log.Printf("agent: %v", event.Err)
-				return fallbackReply, calls, nil
+				return fallbackReply, calls, transcript, nil
 			}
-			return "", calls, fmt.Errorf("agent: %w", event.Err)
+			return "", calls, transcript, fmt.Errorf("agent: %w", event.Err)
 		}
 		if event.Output == nil || event.Output.MessageOutput == nil {
 			continue
 		}
 		msg, err := event.Output.MessageOutput.GetMessage()
 		if err != nil {
-			return "", calls, fmt.Errorf("agent message: %w", err)
+			return "", calls, transcript, fmt.Errorf("agent message: %w", err)
 		}
+		transcript = append(transcript, msg)
 		switch msg.Role {
 		case schema.Assistant:
 			for _, tc := range msg.ToolCalls {
@@ -235,9 +275,9 @@ func (a *Agent) run(ctx context.Context, msgs []*schema.Message) (string, []Tool
 		}
 	}
 	if final == "" {
-		return fallbackReply, calls, nil
+		return fallbackReply, calls, transcript, nil
 	}
-	return final, calls, nil
+	return final, calls, transcript, nil
 }
 
 func (a *Agent) systemPrompt(p prompts.Prompt, c Classification) string {

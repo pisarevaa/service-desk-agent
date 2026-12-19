@@ -140,6 +140,7 @@ func (r *Runner) runItem(ctx context.Context, exp observability.Experiment, it I
 			return res
 		}
 		res.Outcome.ToolCalls = append(res.Outcome.ToolCalls, reply.ToolCalls...)
+		res.Outcome.Corrections = append(res.Outcome.Corrections, reply.Corrections...)
 	}
 
 	expected, _ := json.Marshal(it.Expected)
@@ -157,6 +158,7 @@ func (r *Runner) runItem(ctx context.Context, exp observability.Experiment, it I
 	res.Outcome.Reply = reply.Text
 	res.Outcome.Classification = reply.Classification
 	res.Outcome.ToolCalls = append(res.Outcome.ToolCalls, reply.ToolCalls...)
+	res.Outcome.Corrections = append(res.Outcome.Corrections, reply.Corrections...)
 
 	res.Checks = RunChecks(it.Expected, res.Outcome)
 	if r.Judge != nil {
@@ -195,6 +197,8 @@ func (r *Runner) sendScores(ctx context.Context, res *ItemResult) {
 		send(ScoreJudge, j.Score, observability.ScoreNumeric, j.Verdict+": "+j.Reason)
 	}
 	send(ScoreLatency, float64(int(res.Latency*10))/10, observability.ScoreNumeric, "")
+	send(agent.ScoreGuardRetry, boolValue(len(res.Outcome.Corrections) > 0), observability.ScoreBoolean,
+		strings.Join(res.Outcome.Corrections, ", "))
 }
 
 func (res ItemResult) line() string {
@@ -219,6 +223,9 @@ func (res ItemResult) line() string {
 		} else {
 			fmt.Fprintf(&b, " судья=%s", j.Verdict)
 		}
+	}
+	if len(res.Outcome.Corrections) > 0 {
+		fmt.Fprintf(&b, " ↻%s", strings.Join(res.Outcome.Corrections, ","))
 	}
 	fmt.Fprintf(&b, " %.1fс", res.Latency)
 	return b.String()

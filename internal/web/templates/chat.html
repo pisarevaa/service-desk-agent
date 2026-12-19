@@ -80,7 +80,9 @@
       · {{len .Reply.ToolCalls}} {{if eq (len .Reply.ToolCalls) 1}}инструмент{{else}}инструментов{{end}}
       · {{seconds .Duration}}
       {{with .Reply.Prompts}}{{with index . 0}}· промпт {{if .Version}}v{{.Version}}{{else}}из кода{{end}}{{end}}{{end}}
+      {{if .Reply.Corrections}}· ответ исправлен{{end}}
     </summary>
+    {{with .Reply.Corrections}}<div class="tool">Проверка ответа: первый вариант нарушил правила{{range $i, $r := .}}{{if $i}},{{end}} <code>{{$r}}</code>{{end}} — модель ответила повторно (см. internal/agent/guard.go).</div>{{end}}
     {{range .Reply.ToolCalls}}
     <div class="tool">
       <div><code>{{.Name}}</code> <code class="args">{{.Arguments}}</code></div>

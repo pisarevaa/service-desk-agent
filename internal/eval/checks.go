@@ -32,6 +32,8 @@ type Outcome struct {
 	Reply          string               `json:"reply"`
 	ToolCalls      []agent.ToolCall     `json:"tool_calls"`     // все реплики диалога
 	Classification agent.Classification `json:"classification"` // последней реплики
+	// Corrections — нарушенные правила проверки ответа (повторные попытки) во всех репликах.
+	Corrections []string `json:"corrections,omitempty"`
 }
 
 // RunChecks выполняет проверки, для которых в Expected есть данные.

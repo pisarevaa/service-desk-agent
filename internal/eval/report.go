@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+
+	"service-desk-agent/internal/agent"
 )
 
 // Metric — агрегат по прогону: доля пройденных проверок или среднее значение.
@@ -45,6 +47,19 @@ func Metrics(items []ItemResult) []Metric {
 		if n > 0 {
 			out = append(out, Metric{Name: name, Value: float64(passed) / float64(n), N: n})
 		}
+	}
+	// Доля элементов, где проверка ответа заставила модель отвечать повторно (меньше — лучше).
+	retried, n := 0, 0
+	for _, it := range items {
+		if it.Error == "" {
+			n++
+			if len(it.Outcome.Corrections) > 0 {
+				retried++
+			}
+		}
+	}
+	if n > 0 {
+		out = append(out, Metric{Name: agent.ScoreGuardRetry, Value: float64(retried) / float64(n), N: n})
 	}
 	var judgeSum, latSum float64
 	judgeN, latN := 0, 0

@@ -296,11 +296,24 @@ func (s *Server) kbArticle(w http.ResponseWriter, r *http.Request) {
 
 // --- оценки классификации ---
 
-// scoreClassification отправляет классификацию обращения как категориальные scores:
-// в Langfuse по ним можно фильтровать трейсы, например найти всех раздраженных пользователей.
+// scoreClassification отправляет классификацию обращения как категориальные scores
+// и результат проверки ответа (guard_retry): в Langfuse по ним можно фильтровать трейсы,
+// например найти всех раздраженных пользователей или ответы, которые пришлось переделывать.
 func (s *Server) scoreClassification(t Turn) {
 	if s.cfg.Scorer == nil || t.Reply.TraceID == "" {
 		return
+	}
+	guard := observability.Score{
+		ID:        observability.ScoreID(t.Reply.TraceID, agent.ScoreGuardRetry),
+		TraceID:   t.Reply.TraceID,
+		Name:      agent.ScoreGuardRetry,
+		Value:     0,
+		DataType:  observability.ScoreBoolean,
+		Comment:   strings.Join(t.Reply.Corrections, ", "),
+		Timestamp: t.At,
+	}
+	if len(t.Reply.Corrections) > 0 {
+		guard.Value = 1
 	}
 	c := t.Reply.Classification
 	values := []struct{ name, value string }{
@@ -309,6 +322,10 @@ func (s *Server) scoreClassification(t Turn) {
 	s.bg.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
+		if err := s.cfg.Scorer.CreateScore(ctx, guard); err != nil {
+			log.Printf("guard score: %v", err)
+			return
+		}
 		for _, v := range values {
 			if v.value == "" {
 				continue

@@ -96,9 +96,14 @@ func (c *client) cookie(name string) string {
 
 func newTestServer(t *testing.T, a *fakeAgent, sc *fakeScorer) *client {
 	t.Helper()
+	// Типизированный nil в интерфейсе не равен nil: без оценщика передаем настоящий nil.
+	var scorer Scorer
+	if sc != nil {
+		scorer = sc
+	}
 	srv, err := New(Config{
 		Agent:      a,
-		Scorer:     sc,
+		Scorer:     scorer,
 		TraceURL:   func(id string) string { return "http://lf/traces/" + id },
 		SessionURL: func(id string) string { return "http://lf/sessions/" + id },
 		KBDir:      "../../kb",
@@ -167,6 +172,12 @@ func TestChatFlow(t *testing.T) {
 			s[0].ID != traceID+"-"+name {
 			t.Errorf("score %s: %+v", name, s)
 		}
+	}
+	if g := sc.byName(agent.ScoreGuardRetry); len(g) != 1 || g[0].Value != 0 || g[0].DataType != observability.ScoreBoolean {
+		t.Errorf("guard score: %+v", g)
+	}
+	if strings.Contains(body, "ответ исправлен") {
+		t.Error("reply without corrections is marked as corrected")
 	}
 
 	// История видна после перезагрузки страницы.
@@ -283,5 +294,26 @@ func TestLinkKB(t *testing.T) {
 		if got := linkKB(in); got != want {
 			t.Errorf("linkKB(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestChatShowsCorrections(t *testing.T) {
+	a := &fakeAgent{reply: agent.Reply{
+		Text: "Обращение передано, заявка TCK-1200.", TraceID: traceID,
+		Classification: agent.Classification{Intent: "new_request", Priority: "critical"},
+		Corrections:    []string{agent.RuleCriticalNotEscalated},
+	}}
+	sc := &fakeScorer{}
+	c := newTestServer(t, a, sc)
+	c.do("GET", "/", nil)
+	body := c.do("POST", "/chat", url.Values{"message": {"Ввел пароль на странном сайте"}}).Body.String()
+	for _, want := range []string{"· ответ исправлен", "<code>critical_not_escalated</code>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reply has no %q:\n%s", want, body)
+		}
+	}
+	c.srv.Wait()
+	if g := sc.byName(agent.ScoreGuardRetry); len(g) != 1 || g[0].Value != 1 || g[0].Comment != agent.RuleCriticalNotEscalated {
+		t.Errorf("guard score: %+v", g)
 	}
 }
