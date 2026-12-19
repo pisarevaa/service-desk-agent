@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -91,8 +92,29 @@ func (c *LangfuseAPI) SessionURL(projectID, sessionID string) string {
 	return c.host + "/project/" + url.PathEscape(projectID) + "/sessions/" + url.PathEscape(sessionID)
 }
 
+// APIError — ответ Langfuse с кодом не 2xx.
+type APIError struct {
+	Method, Path string
+	Status       int
+	Body         string
+}
+
+func (e *APIError) Error() string {
+	return fmt.Sprintf("langfuse %s %s: %d %s: %s", e.Method, e.Path, e.Status, http.StatusText(e.Status), e.Body)
+}
+
+// IsNotFound — Langfuse ответил 404.
+func IsNotFound(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
+}
+
 func (c *LangfuseAPI) do(ctx context.Context, method, path string, body []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, c.host+path, bytes.NewReader(body))
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.host+path, reader)
 	if err != nil {
 		return err
 	}
@@ -110,7 +132,7 @@ func (c *LangfuseAPI) do(ctx context.Context, method, path string, body []byte, 
 		return fmt.Errorf("langfuse %s %s: read body: %w", method, path, err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("langfuse %s %s: %s: %s", method, path, resp.Status, bytes.TrimSpace(data))
+		return &APIError{Method: method, Path: path, Status: resp.StatusCode, Body: string(bytes.TrimSpace(data))}
 	}
 	if out != nil {
 		if err := json.Unmarshal(data, out); err != nil {

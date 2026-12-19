@@ -19,6 +19,7 @@ import (
 
 	"service-desk-agent/internal/memory"
 	"service-desk-agent/internal/observability"
+	"service-desk-agent/internal/prompts"
 	"service-desk-agent/internal/session"
 )
 
@@ -33,13 +34,20 @@ type Config struct {
 	Model  model.ToolCallingChatModel
 	Tools  []tool.BaseTool
 	Memory memory.Store
-	Tracer Tracer // nil — без трейсинга
+	// Prompts — источник промптов (Langfuse с кэшем); nil — тексты из кода.
+	Prompts PromptSource
+	Tracer  Tracer // nil — без трейсинга
 	// MaxIterations — сколько раз модель может вызвать инструменты за один ответ.
 	MaxIterations int
 	// Release — версия приложения, попадает в трейс.
 	Release string
 	// Now — текущее время (для тестов).
 	Now func() time.Time
+}
+
+// PromptSource отдает промпт по имени (реализует prompts.Store).
+type PromptSource interface {
+	Get(ctx context.Context, name string) prompts.Prompt
 }
 
 // Agent обрабатывает сообщения пользователей.
@@ -55,6 +63,8 @@ type Reply struct {
 	TraceID        string
 	Classification Classification
 	ToolCalls      []ToolCall
+	// Prompts — версии промптов, по которым построен ответ (версия 0 — текст из кода).
+	Prompts []observability.PromptRef
 }
 
 // ToolCall — вызов инструмента за время ответа.
@@ -76,6 +86,9 @@ func New(ctx context.Context, cfg Config) (*Agent, error) {
 	}
 	if cfg.Memory == nil {
 		cfg.Memory = memory.NewInMemory(20, 2*time.Hour)
+	}
+	if cfg.Prompts == nil {
+		cfg.Prompts = prompts.Static(DefaultPrompts())
 	}
 
 	chatAgent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
@@ -141,19 +154,25 @@ func (a *Agent) Handle(ctx context.Context, s session.Info, text string) (reply 
 
 	history := a.cfg.Memory.Load(s.SessionID)
 
+	clsPrompt := a.cfg.Prompts.Get(ctx, PromptClassifier)
+	sysPrompt := a.cfg.Prompts.Get(ctx, PromptSystem)
+	reply.Prompts = []observability.PromptRef{sysPrompt.Ref(), clsPrompt.Ref()}
+
 	// Классификация помогает агенту, но не обязательна: при сбое продолжаем без нее.
-	reply.Classification, err = a.classifier.classify(ctx, history, text)
+	// WithPrompt связывает генерацию с версией промпта в Langfuse.
+	reply.Classification, err = a.classifier.classify(
+		observability.WithPrompt(ctx, clsPrompt.Ref()), clsPrompt.Text, history, text)
 	if err != nil {
 		log.Printf("classify: %v", err)
 		reply.Classification = Classification{Error: err.Error()}
 	}
 
 	msgs := make([]*schema.Message, 0, len(history)+2)
-	msgs = append(msgs, schema.SystemMessage(a.systemPrompt(reply.Classification)))
+	msgs = append(msgs, schema.SystemMessage(a.systemPrompt(sysPrompt, reply.Classification)))
 	msgs = append(msgs, history...)
 	msgs = append(msgs, schema.UserMessage(text))
 
-	final, calls, err := a.run(ctx, msgs)
+	final, calls, err := a.run(observability.WithPrompt(ctx, sysPrompt.Ref()), msgs)
 	reply.ToolCalls = calls
 	if err != nil {
 		return nil, err
@@ -215,12 +234,12 @@ func (a *Agent) run(ctx context.Context, msgs []*schema.Message) (string, []Tool
 	return final, calls, nil
 }
 
-func (a *Agent) systemPrompt(c Classification) string {
+func (a *Agent) systemPrompt(p prompts.Prompt, c Classification) string {
 	now := a.cfg.Now().In(moscow)
-	return strings.NewReplacer(
-		"{now}", fmt.Sprintf("%s, %s МСК", weekdayRU[now.Weekday()], now.Format("02.01.2006 15:04")),
-		"{classification}", c.describe(),
-	).Replace(SystemPrompt)
+	return p.Compile(map[string]string{
+		"now":            fmt.Sprintf("%s, %s МСК", weekdayRU[now.Weekday()], now.Format("02.01.2006 15:04")),
+		"classification": c.describe(),
+	})
 }
 
 var weekdayRU = [...]string{"воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"}

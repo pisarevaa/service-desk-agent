@@ -17,6 +17,7 @@ cp .env.example .env
 make up                     # Langfuse + PostgreSQL/pgvector; первый запуск качает образы и идет несколько минут
 make llm                    # запустить сервер LM Studio и загрузить чат- и embedding-модели
 make migrate                # создать таблицы и демо-заявки (TCK-1001…1004)
+make prompts                # создать промпты агента в Langfuse из кода (существующие не трогает)
 make kb-index               # загрузить статьи kb/*.md в pgvector (повторный запуск пересчитывает только изменения)
 make smoke                  # один запрос к модели, трейс уходит в Langfuse (go run ./cmd/smoke -stream — потоком)
 go run ./cmd/chat           # консольный чат с агентом (go run ./cmd/chat -m "..." -m "..." — сценарий)
@@ -38,6 +39,24 @@ make run                    # веб-чат: http://localhost:8088
 Langfuse: http://localhost:3000, вход — `admin@example.com` / `changeme-local`.
 Организация, проект `service-desk-agent` и API-ключи создаются автоматически
 из переменных `LANGFUSE_INIT_*` в `.env` при первом запуске.
+
+## Промпты в Langfuse
+
+Системный промпт агента (`support-agent-system`) и промпт классификатора (`support-agent-classifier`)
+хранятся в Langfuse Prompt Management (Prompts в интерфейсе). Агент берет версию с меткой
+`LANGFUSE_PROMPT_LABEL` (по умолчанию `production`) и кэширует ее на `LANGFUSE_PROMPT_CACHE_TTL` (30 с):
+новая версия с этой меткой доходит до работающего сервера без перезапуска. Генерации в трейсах связаны
+с версией промпта, в веб-чате она видна под ответом.
+
+```bash
+go run ./cmd/prompts list                                   # промпты, версии, метки
+go run ./cmd/prompts show support-agent-system              # текст версии production (-label staging)
+go run ./cmd/prompts push support-agent-system -file new.txt -label staging -m "Что поменял"
+HTTP_ADDR=:8089 LANGFUSE_PROMPT_LABEL=staging make run      # второй сервер на версии staging
+```
+
+Если Langfuse недоступен или промпта нет, агент работает на последней полученной версии,
+а если ее нет — на тексте из `internal/agent/prompts.go`.
 
 ## Сервисы Docker Compose
 
@@ -61,6 +80,7 @@ cmd/smoke          проверка связки модель → Langfuse
 cmd/kb             индексация базы знаний и поиск: kb index | kb search "..." | kb tool "..."
 cmd/tickets        заявки и вызов инструментов как у агента: tickets [-user u] list | tool <name> '<json>'
 cmd/migrate        применение миграций
+cmd/prompts        промпты в Langfuse: list | seed | show | push
 kb/                статьи базы знаний (markdown)
 internal/config    загрузка настроек из .env и окружения
 internal/db        пул соединений PostgreSQL + миграции (internal/db/migrations)
@@ -68,11 +88,12 @@ internal/kb        загрузка статей, хранилище pgvector (I
 internal/agent     агент: классификатор, ADK ChatModelAgent с инструментами, промпты
 internal/app       сборка зависимостей (Langfuse, база, модели, инструменты, агент)
 internal/memory    история диалога в рамках сессии
+internal/prompts   промпты из Langfuse: кэш, запасной текст из кода, подстановка переменных
 internal/tickets   заявки: хранилище и инструменты get_ticket_status, create_ticket, add_ticket_comment, escalate_to_human
 internal/session   пользователь и диалог в context (инструменты не доверяют ID от модели)
 internal/dbtest    временные базы для интеграционных тестов
 internal/llm       chat-модель (с отделением <think>) и embedding-модель
-internal/observability  Langfuse: callback handler для Eino (OpenTelemetry) и REST-клиент для scores
+internal/observability  Langfuse: callback handler для Eino (OpenTelemetry), связь генераций с промптом, REST-клиент (scores, промпты)
 internal/web       веб-чат: обработчики, шаблоны, статика (htmx 2.0.11 лежит в репозитории)
 ```
 

@@ -1,4 +1,4 @@
-.PHONY: up down logs ps llm migrate kb-index run smoke build test vet tidy
+.PHONY: up down logs ps llm migrate prompts kb-index run smoke build test vet tidy
 
 # lms общается с приложением LM Studio по localhost, а с заданным http_proxy не находит его.
 LMS ?= env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY -u all_proxy -u ALL_PROXY $(HOME)/.lmstudio/bin/lms
@@ -24,6 +24,9 @@ llm: ## Запустить сервер LM Studio и загрузить чат- 
 
 migrate: ## Применить миграции к базе приложения
 	go run ./cmd/migrate
+
+prompts: ## Создать промпты агента в Langfuse из кода (существующие не трогает)
+	go run ./cmd/prompts seed
 
 kb-index: ## Проиндексировать базу знаний kb/*.md в pgvector
 	go run ./cmd/kb index

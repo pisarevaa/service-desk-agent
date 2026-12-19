@@ -51,7 +51,7 @@ func newClassifier(ctx context.Context, cm model.BaseChatModel) (*classifier, er
 	return &classifier{run: r}, nil
 }
 
-func (c *classifier) classify(ctx context.Context, history []*schema.Message, text string) (Classification, error) {
+func (c *classifier) classify(ctx context.Context, instruction string, history []*schema.Message, text string) (Classification, error) {
 	var b strings.Builder
 	if len(history) > 0 {
 		b.WriteString("Предыдущие реплики:\n")
@@ -67,7 +67,7 @@ func (c *classifier) classify(ctx context.Context, history []*schema.Message, te
 	fmt.Fprintf(&b, "Последнее сообщение пользователя:\n%s", text)
 
 	return c.run.Invoke(ctx, []*schema.Message{
-		schema.SystemMessage(ClassifierPrompt),
+		schema.SystemMessage(instruction),
 		schema.UserMessage(b.String()),
 	})
 }

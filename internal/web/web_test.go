@@ -111,6 +111,7 @@ func newTestServer(t *testing.T, a *fakeAgent, sc *fakeScorer) *client {
 
 func TestChatFlow(t *testing.T) {
 	a := &fakeAgent{reply: agent.Reply{
+		Prompts: []observability.PromptRef{{Name: "support-agent-system", Version: 4}, {Name: "support-agent-classifier"}},
 		Text:    "**Отключите** сторонние VPN [vpn.md]. <script>alert(1)</script> [x](javascript:alert(1))",
 		TraceID: traceID,
 		Classification: agent.Classification{
@@ -144,6 +145,8 @@ func TestChatFlow(t *testing.T) {
 		"search_kb",
 		"http://lf/traces/" + traceID,
 		"question · vpn · medium · neutral",
+		"· промпт v4",
+		"<code>support-agent-system</code> v4, <code>support-agent-classifier</code> (текст из кода",
 		`Источники: <a href="/kb/vpn.md" target="_blank" rel="noopener">vpn.md</a>, <a href="/kb/password-reset.md"`,
 	} {
 		if !strings.Contains(body, want) {

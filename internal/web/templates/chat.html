@@ -79,6 +79,7 @@
       {{with .Reply.Classification}}{{if .Intent}}{{.Intent}}{{if .Category}} · {{.Category}}{{end}} · {{.Priority}} · {{.Sentiment}}{{else}}классификация не удалась{{end}}{{end}}
       · {{len .Reply.ToolCalls}} {{if eq (len .Reply.ToolCalls) 1}}инструмент{{else}}инструментов{{end}}
       · {{seconds .Duration}}
+      {{with .Reply.Prompts}}{{with index . 0}}· промпт {{if .Version}}v{{.Version}}{{else}}из кода{{end}}{{end}}{{end}}
     </summary>
     {{range .Reply.ToolCalls}}
     <div class="tool">
@@ -86,6 +87,7 @@
       {{if .Result}}<pre>{{truncate .Result 600}}</pre>{{end}}
     </div>
     {{end}}
+    {{with .Reply.Prompts}}<div class="tool">Промпты:{{range $i, $p := .}}{{if $i}},{{end}} <code>{{$p.Name}}</code> {{if $p.Version}}v{{$p.Version}}{{else}}(текст из кода — в Langfuse не найден){{end}}{{end}}</div>{{end}}
     {{if .TraceURL}}<a href="{{.TraceURL}}" target="_blank" rel="noopener">Открыть трейс в Langfuse</a>{{end}}
   </details>
   {{template "feedback" .}}

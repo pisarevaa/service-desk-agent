@@ -18,6 +18,7 @@ import (
 	"service-desk-agent/internal/llm"
 	"service-desk-agent/internal/memory"
 	"service-desk-agent/internal/observability"
+	"service-desk-agent/internal/prompts"
 	"service-desk-agent/internal/tickets"
 )
 
@@ -90,6 +91,7 @@ func New(ctx context.Context) (*App, error) {
 		Model:   chatModel,
 		Tools:   append([]tool.BaseTool{searchTool}, ticketTools...),
 		Memory:  memory.NewInMemory(20, 2*time.Hour),
+		Prompts: prompts.NewStore(a.Langfuse, cfg.Langfuse.PromptLabel, cfg.Langfuse.PromptCacheTTL, agent.DefaultPrompts()),
 		Tracer:  a.Tracer,
 		Release: cfg.Langfuse.Release,
 	})

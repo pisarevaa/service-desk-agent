@@ -25,7 +25,7 @@ Langfuse на реалистичном сценарии и то, что Langfuse
 |---|---|---|
 | Tracing | Полное дерево вызовов: классификация, retrieval, tool calls, финальный ответ | Callback handler `eino-ext/callbacks/langfuse` |
 | Sessions / Users | Многошаговые диалоги, сгруппированные по `session_id` и `user_id` | `langfuse.SetTrace(ctx, WithSessionID(...), WithUserID(...))` |
-| Prompt Management | Системный промпт и промпт классификатора хранятся в Langfuse с версиями, а не в коде | Неофициальный SDK `git-hulk/langfuse-go`: `Prompts().Get` + `Compile` |
+| Prompt Management | Системный промпт и промпт классификатора хранятся в Langfuse с версиями, а не в коде | REST API (`GET/POST /api/public/v2/prompts`) через свой клиент `observability.LangfuseAPI` + кэш `internal/prompts` |
 | Cost / latency | Сравнение стоимости и задержки разных моделей | Из трейсов, при условии что handler передает usage модели |
 | User feedback | Кнопки 👍/👎 в UI отправляют score в трейс | Scores API (через SDK или REST) |
 | LLM-as-a-judge | Автоматическая оценка ответов: релевантность и опора на базу знаний | Настраивается в UI Langfuse, от языка приложения не зависит |
@@ -96,7 +96,17 @@ Langfuse на реалистичном сценарии и то, что Langfuse
    `intent` / `category` / `priority` / `sentiment`. Источники ответа берутся из результатов `search_kb`
    (gemma не ставит ссылки в тексте, хотя промпт просит), статьи открываются по `/kb/<файл>.md`.
    Scores пишем своим REST-клиентом (`observability.LangfuseAPI`), без SDK.
-7. **Prompt Management:** перенести промпты в Langfuse, загружать их по имени и label через `git-hulk/langfuse-go`.
+7. ✅ **Prompt Management:** промпты `support-agent-system` и `support-agent-classifier` (text, переменные
+   `{{now}}`, `{{classification}}`) живут в Langfuse; `make prompts` создает недостающие из кода,
+   `cmd/prompts list | show | push` — просмотр и новые версии. `internal/prompts.Store` берет версию по метке
+   `LANGFUSE_PROMPT_LABEL` (по умолчанию production) с кэшем `LANGFUSE_PROMPT_CACHE_TTL` (30 с) и не падает:
+   при недоступном Langfuse — последняя полученная версия, если ее нет — текст из кода (версия 0).
+   Генерации связаны с версией промпта (в Langfuse видны `promptName` / `promptVersion`): обработчик
+   eino-ext этого не умеет, поэтому свой callback-обработчик дописывает атрибуты
+   `langfuse.observation.prompt.*` в span генерации. В веб-чате под ответом видны версии промптов.
+   Проверено вживую: новая версия с меткой staging дошла до работающего сервера за 30 с без перезапуска.
+   Вместо `git-hulk/langfuse-go` — свой REST-клиент: он уже был для scores, а для промптов хватило
+   трех вызовов, лишняя зависимость не нужна.
 8. **Оценки:** датасет эталонных вопросов, LLM-as-a-judge в Langfuse, CLI-раннер эксперимента для сравнения версий промпта.
 9. **Подготовка демо:** README с инструкцией запуска и сценарием показа.
 
@@ -115,8 +125,10 @@ Langfuse на реалистичном сценарии и то, что Langfuse
 Осталось проверить:
 - Считает ли Langfuse стоимость для `deepseek-v4.1-flash`: скорее всего, понадобится своя model definition
   с ценами в настройках Langfuse.
-- Можно ли связать версию промпта из Prompt Management с generation в трейсе при использовании Eino handler.
-- Насколько полон и стабилен `git-hulk/langfuse-go` (неофициальный SDK). Запасной вариант — прямые вызовы REST API Langfuse.
+- Для сравнения версий промпта на этапе 8: новую версию публиковать с меткой (например `staging`) и запускать
+  прогон с `LANGFUSE_PROMPT_LABEL=staging`; production при этом не меняется.
+- Eino вызывает OnStart обработчиков с конца списка: обработчик связи с промптом регистрируется перед
+  обработчиком Langfuse (тест `TestPromptLinkedToGeneration` падает при обратном порядке).
 - Порог `kb.DefaultMinScore = 0.80` подобран на 14 запросах: перепроверить на датасете (этап 8).
 - Сроки реакции и решения продублированы в `internal/tickets/tools.go` из `kb/support-sla.md`:
   при изменении статьи обновлять оба места.

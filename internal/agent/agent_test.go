@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"service-desk-agent/internal/memory"
+	"service-desk-agent/internal/observability"
+	"service-desk-agent/internal/prompts"
 	"service-desk-agent/internal/session"
 )
 
@@ -21,14 +24,20 @@ import (
 type scriptedModel struct {
 	mu          sync.Mutex
 	classifyOut string
-	script      []*schema.Message
-	agentInputs [][]*schema.Message
+	// classifierText — по нему модель узнает вызов классификатора (по умолчанию ClassifierPrompt).
+	classifierText string
+	script         []*schema.Message
+	agentInputs    [][]*schema.Message
 }
 
 func (m *scriptedModel) Generate(_ context.Context, in []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(in) > 0 && in[0].Content == ClassifierPrompt {
+	cls := m.classifierText
+	if cls == "" {
+		cls = ClassifierPrompt
+	}
+	if len(in) > 0 && in[0].Content == cls {
 		return schema.AssistantMessage(m.classifyOut, nil), nil
 	}
 	m.agentInputs = append(m.agentInputs, in)
@@ -71,14 +80,18 @@ func statusTool(t *testing.T) tool.BaseTool {
 	return tl
 }
 
-func newTestAgent(t *testing.T, m *scriptedModel, mem memory.Store) *Agent {
+func newTestAgent(t *testing.T, m *scriptedModel, mem memory.Store, opts ...func(*Config)) *Agent {
 	t.Helper()
-	a, err := New(context.Background(), Config{
+	cfg := Config{
 		Model:  m,
 		Tools:  []tool.BaseTool{statusTool(t)},
 		Memory: mem,
 		Now:    func() time.Time { return time.Date(2026, 12, 21, 10, 0, 0, 0, moscow) },
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	a, err := New(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,4 +200,39 @@ func roles(msgs []*schema.Message) []string {
 		out[i] = string(m.Role) + ":" + m.Content
 	}
 	return out
+}
+
+type versionedPrompts map[string]prompts.Prompt
+
+func (v versionedPrompts) Get(_ context.Context, name string) prompts.Prompt { return v[name] }
+
+func TestHandleUsesPromptsFromSource(t *testing.T) {
+	src := versionedPrompts{
+		PromptSystem: {Name: PromptSystem, Version: 3, Text: "Версия 3. Сейчас {{now}}. {{classification}}"},
+		PromptClassifier: {Name: PromptClassifier, Version: 5,
+			Text: "Классификатор v5"},
+	}
+	m := &scriptedModel{
+		classifierText: "Классификатор v5",
+		classifyOut:    `{"intent": "smalltalk", "category": "other", "priority": "low", "sentiment": "positive"}`,
+		script:         []*schema.Message{schema.AssistantMessage("Здравствуйте!", nil)},
+	}
+	a := newTestAgent(t, m, nil, func(c *Config) { c.Prompts = src })
+
+	reply, err := a.Handle(context.Background(), session.Info{UserID: "u", SessionID: "s"}, "Привет")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Classification.Intent != "smalltalk" {
+		t.Errorf("classifier did not get prompt from source: %+v", reply.Classification)
+	}
+	sys := m.agentInputs[0][0].Content
+	if !strings.HasPrefix(sys, "Версия 3. Сейчас понедельник, 21.12.2026 10:00 МСК. ") ||
+		!strings.Contains(sys, "намерение: smalltalk") {
+		t.Errorf("system prompt:\n%s", sys)
+	}
+	want := []observability.PromptRef{{Name: PromptSystem, Version: 3}, {Name: PromptClassifier, Version: 5}}
+	if !slices.Equal(reply.Prompts, want) {
+		t.Errorf("reply prompts = %+v", reply.Prompts)
+	}
 }

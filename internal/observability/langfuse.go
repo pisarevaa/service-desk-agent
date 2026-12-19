@@ -40,7 +40,9 @@ func SetupLangfuse(ctx context.Context, cfg config.LangfuseConfig) (*Tracer, err
 	if err != nil {
 		return nil, fmt.Errorf("create langfuse handler: %w", err)
 	}
-	callbacks.AppendGlobalHandlers(handler)
+	// Порядок важен: Eino вызывает OnStart с конца списка, и связке с промптом
+	// нужен span генерации, который создает обработчик Langfuse.
+	callbacks.AppendGlobalHandlers(newPromptLinker(), handler)
 	return handler, nil
 }
 

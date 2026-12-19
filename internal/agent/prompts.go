@@ -1,12 +1,24 @@
 package agent
 
-// Промпты пока живут в коде. На этапе 7 они переедут в Langfuse Prompt Management,
-// а эти тексты станут запасным вариантом на случай недоступности Langfuse.
+// Рабочие промпты живут в Langfuse Prompt Management (имена ниже); тексты в коде —
+// начальная версия для make prompts и запасной вариант, если Langfuse недоступен.
+// Переменные в синтаксисе Langfuse: {{now}}, {{classification}}.
 
-// SystemPrompt — инструкция агента. Плейсхолдеры подставляются в buildSystemPrompt.
+// Имена промптов в Langfuse.
+const (
+	PromptSystem     = "support-agent-system"
+	PromptClassifier = "support-agent-classifier"
+)
+
+// DefaultPrompts — тексты промптов из кода по имени.
+func DefaultPrompts() map[string]string {
+	return map[string]string{PromptSystem: SystemPrompt, PromptClassifier: ClassifierPrompt}
+}
+
+// SystemPrompt — инструкция агента. Переменные подставляются в Agent.systemPrompt.
 const SystemPrompt = `Ты — ассистент первой линии ИТ-поддержки компании. Общаешься с сотрудниками на русском языке.
 
-Сейчас: {now}. Служба поддержки работает по будням с 8:00 до 20:00 МСК.
+Сейчас: {{now}}. Служба поддержки работает по будням с 8:00 до 20:00 МСК.
 
 Как работать:
 1. На вопросы о работе ИТ-сервисов (пароли, VPN, почта, принтеры, оборудование, программы, доступы, сроки)
@@ -31,7 +43,7 @@ const SystemPrompt = `Ты — ассистент первой линии ИТ-�
 7. Отвечай кратко и по делу: шаги — нумерованным списком, без лишних вступлений.
 
 Предварительный анализ последнего сообщения (может ошибаться, проверяй по смыслу):
-{classification}`
+{{classification}}`
 
 // ClassifierPrompt — инструкция классификатора обращений.
 const ClassifierPrompt = `Ты классифицируешь обращения сотрудников в ИТ-поддержку.

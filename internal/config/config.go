@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -55,6 +56,11 @@ type LangfuseConfig struct {
 	PublicKey string
 	SecretKey string
 	Release   string
+	// PromptLabel — какую версию промптов брать из Langfuse Prompt Management (метка версии).
+	PromptLabel string
+	// PromptCacheTTL — как долго держать промпт в кэше: столько ждать, пока
+	// изменение в интерфейсе Langfuse дойдет до агента.
+	PromptCacheTTL time.Duration
 }
 
 // Load читает .env (если он есть) и переменные окружения.
@@ -83,11 +89,21 @@ func Load() (Config, error) {
 			URL: getEnv("APP_DB_URL", "postgres://agent:agent@localhost:5433/service_desk?sslmode=disable"),
 		},
 		Langfuse: LangfuseConfig{
-			Host:      getEnv("LANGFUSE_HOST", "http://localhost:3000"),
-			PublicKey: os.Getenv("LANGFUSE_PUBLIC_KEY"),
-			SecretKey: os.Getenv("LANGFUSE_SECRET_KEY"),
-			Release:   getEnv("APP_RELEASE", "dev"),
+			Host:           getEnv("LANGFUSE_HOST", "http://localhost:3000"),
+			PublicKey:      os.Getenv("LANGFUSE_PUBLIC_KEY"),
+			SecretKey:      os.Getenv("LANGFUSE_SECRET_KEY"),
+			Release:        getEnv("APP_RELEASE", "dev"),
+			PromptLabel:    getEnv("LANGFUSE_PROMPT_LABEL", "production"),
+			PromptCacheTTL: 30 * time.Second,
 		},
+	}
+
+	if v := os.Getenv("LANGFUSE_PROMPT_CACHE_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("LANGFUSE_PROMPT_CACHE_TTL: %w", err)
+		}
+		cfg.Langfuse.PromptCacheTTL = d
 	}
 
 	if v := os.Getenv("LLM_TEMPERATURE"); v != "" {
