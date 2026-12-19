@@ -1,0 +1,234 @@
+// Package agent — агент поддержки: классификация обращения, ReAct-агент Eino ADK
+// с инструментами и память в рамках сессии.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/cloudwego/eino-ext/callbacks/langfuse/v2"
+	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
+
+	"service-desk-agent/internal/memory"
+	"service-desk-agent/internal/observability"
+	"service-desk-agent/internal/session"
+)
+
+// Tracer — корневое наблюдение запроса в Langfuse (реализует observability.Tracer).
+type Tracer interface {
+	StartTrace(ctx context.Context, opts ...langfuse.TraceOption) context.Context
+	EndTrace(ctx context.Context, output string)
+}
+
+// Config — зависимости агента.
+type Config struct {
+	Model  model.ToolCallingChatModel
+	Tools  []tool.BaseTool
+	Memory memory.Store
+	Tracer Tracer // nil — без трейсинга
+	// MaxIterations — сколько раз модель может вызвать инструменты за один ответ.
+	MaxIterations int
+	// Release — версия приложения, попадает в трейс.
+	Release string
+	// Now — текущее время (для тестов).
+	Now func() time.Time
+}
+
+// Agent обрабатывает сообщения пользователей.
+type Agent struct {
+	cfg        Config
+	runner     *adk.Runner
+	classifier *classifier
+}
+
+// Reply — ответ агента на одно сообщение.
+type Reply struct {
+	Text           string
+	TraceID        string
+	Classification Classification
+	ToolCalls      []ToolCall
+}
+
+// ToolCall — вызов инструмента за время ответа.
+type ToolCall struct {
+	Name      string
+	Arguments string
+	Result    string
+}
+
+// fallbackReply — ответ, если модель не уложилась в лимит шагов.
+const fallbackReply = "Не получилось разобраться с вопросом автоматически. Могу передать обращение специалисту — написать ему?"
+
+func New(ctx context.Context, cfg Config) (*Agent, error) {
+	if cfg.MaxIterations == 0 {
+		cfg.MaxIterations = 6
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Memory == nil {
+		cfg.Memory = memory.NewInMemory(20, 2*time.Hour)
+	}
+
+	chatAgent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
+		Name:        "support_agent",
+		Description: "Ассистент первой линии ИТ-поддержки",
+		Model:       cfg.Model,
+		ToolsConfig: adk.ToolsConfig{
+			ToolsNodeConfig: compose.ToolsNodeConfig{Tools: cfg.Tools},
+		},
+		// Системный промпт добавляется в сообщения в Handle: встроенная подстановка
+		// Instruction через f-string ломается на фигурных скобках в тексте.
+		MaxIterations: cfg.MaxIterations,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create chat model agent: %w", err)
+	}
+
+	cls, err := newClassifier(ctx, cfg.Model)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Agent{
+		cfg:        cfg,
+		runner:     adk.NewRunner(ctx, adk.RunnerConfig{Agent: chatAgent}),
+		classifier: cls,
+	}, nil
+}
+
+// Handle отвечает на сообщение пользователя в рамках сессии.
+func (a *Agent) Handle(ctx context.Context, s session.Info, text string) (reply *Reply, err error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, errors.New("empty message")
+	}
+	if s.UserID == "" || s.SessionID == "" {
+		return nil, errors.New("user and session are required")
+	}
+
+	reply = &Reply{TraceID: observability.NewTraceID()}
+	ctx = session.With(ctx, s)
+	if a.cfg.Tracer != nil {
+		ctx = a.cfg.Tracer.StartTrace(ctx,
+			langfuse.WithID(reply.TraceID),
+			langfuse.WithName("support-chat"),
+			langfuse.WithSessionID(s.SessionID),
+			langfuse.WithUserID(s.UserID),
+			langfuse.WithRelease(a.cfg.Release),
+			langfuse.WithInput(text),
+			langfuse.WithObservationType(langfuse.ObservationTypeAgent),
+		)
+		defer func() {
+			out := ""
+			if reply != nil {
+				out = reply.Text
+			}
+			if err != nil {
+				out = "error: " + err.Error()
+			}
+			a.cfg.Tracer.EndTrace(ctx, out)
+		}()
+	}
+
+	history := a.cfg.Memory.Load(s.SessionID)
+
+	// Классификация помогает агенту, но не обязательна: при сбое продолжаем без нее.
+	reply.Classification, err = a.classifier.classify(ctx, history, text)
+	if err != nil {
+		log.Printf("classify: %v", err)
+		reply.Classification = Classification{Error: err.Error()}
+	}
+
+	msgs := make([]*schema.Message, 0, len(history)+2)
+	msgs = append(msgs, schema.SystemMessage(a.systemPrompt(reply.Classification)))
+	msgs = append(msgs, history...)
+	msgs = append(msgs, schema.UserMessage(text))
+
+	final, calls, err := a.run(ctx, msgs)
+	reply.ToolCalls = calls
+	if err != nil {
+		return nil, err
+	}
+	reply.Text = final
+
+	a.cfg.Memory.Append(s.SessionID, schema.UserMessage(text), schema.AssistantMessage(final, nil))
+	return reply, nil
+}
+
+// run запускает ReAct-цикл и собирает финальный ответ и вызовы инструментов.
+func (a *Agent) run(ctx context.Context, msgs []*schema.Message) (string, []ToolCall, error) {
+	iter := a.runner.Run(ctx, msgs)
+
+	var (
+		final string
+		calls []ToolCall
+	)
+	for {
+		event, ok := iter.Next()
+		if !ok {
+			break
+		}
+		if event.Err != nil {
+			if errors.Is(event.Err, adk.ErrExceedMaxIterations) {
+				log.Printf("agent: %v", event.Err)
+				return fallbackReply, calls, nil
+			}
+			return "", calls, fmt.Errorf("agent: %w", event.Err)
+		}
+		if event.Output == nil || event.Output.MessageOutput == nil {
+			continue
+		}
+		msg, err := event.Output.MessageOutput.GetMessage()
+		if err != nil {
+			return "", calls, fmt.Errorf("agent message: %w", err)
+		}
+		switch msg.Role {
+		case schema.Assistant:
+			for _, tc := range msg.ToolCalls {
+				calls = append(calls, ToolCall{Name: tc.Function.Name, Arguments: tc.Function.Arguments})
+			}
+			if len(msg.ToolCalls) == 0 {
+				final = strings.TrimSpace(msg.Content)
+			}
+		case schema.Tool:
+			// Результат относится к последнему вызову без результата с тем же именем.
+			for i := len(calls) - 1; i >= 0; i-- {
+				if calls[i].Name == event.Output.MessageOutput.ToolName && calls[i].Result == "" {
+					calls[i].Result = msg.Content
+					break
+				}
+			}
+		}
+	}
+	if final == "" {
+		return fallbackReply, calls, nil
+	}
+	return final, calls, nil
+}
+
+func (a *Agent) systemPrompt(c Classification) string {
+	now := a.cfg.Now().In(moscow)
+	return strings.NewReplacer(
+		"{now}", fmt.Sprintf("%s, %s МСК", weekdayRU[now.Weekday()], now.Format("02.01.2006 15:04")),
+		"{classification}", c.describe(),
+	).Replace(SystemPrompt)
+}
+
+var weekdayRU = [...]string{"воскресенье", "понедельник", "вторник", "среда", "четверг", "пятница", "суббота"}
+
+var moscow = func() *time.Location {
+	loc, err := time.LoadLocation("Europe/Moscow")
+	if err != nil {
+		return time.FixedZone("MSK", 3*60*60)
+	}
+	return loc
+}()

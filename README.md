@@ -1,1 +1,67 @@
 # service-desk-agent
+
+Демо AI-агента первой линии техподдержки на Go: Eino + локальная LLM (LM Studio) + Langfuse + PostgreSQL/pgvector.
+План проекта — в [plan.md](plan.md).
+
+## Требования
+
+- Go 1.26+
+- Docker с Docker Compose
+- LM Studio с моделями `google/gemma-3-12b` (около 8 ГБ) и `text-embedding-multilingual-e5-base`
+  (около 300 МБ, скачать: `~/.lmstudio/bin/lms get multilingual-e5-base --gguf -y`)
+
+## Быстрый старт
+
+```bash
+cp .env.example .env
+make up                     # Langfuse + PostgreSQL/pgvector; первый запуск качает образы и идет несколько минут
+make llm                    # запустить сервер LM Studio и загрузить чат- и embedding-модели
+make migrate                # создать таблицы и демо-заявки (TCK-1001…1004)
+make kb-index               # загрузить статьи kb/*.md в pgvector (повторный запуск пересчитывает только изменения)
+make smoke                  # один запрос к модели, трейс уходит в Langfuse (go run ./cmd/smoke -stream — потоком)
+go run ./cmd/chat           # консольный чат с агентом (go run ./cmd/chat -m "..." -m "..." — сценарий)
+make run                    # HTTP-сервер на :8088 (пока только /healthz)
+```
+
+Langfuse: http://localhost:3000, вход — `admin@example.com` / `changeme-local`.
+Организация, проект `service-desk-agent` и API-ключи создаются автоматически
+из переменных `LANGFUSE_INIT_*` в `.env` при первом запуске.
+
+## Сервисы Docker Compose
+
+| Сервис | Порт на хосте | Назначение |
+|---|---|---|
+| langfuse-web | 3000 | UI и API Langfuse |
+| langfuse-worker | 127.0.0.1:3030 | Фоновая обработка событий |
+| langfuse-ai-gateway | 3031 | AI gateway Langfuse (без ключей не настроен, не используется) |
+| postgres, clickhouse, redis, minio | 5432, 8123/9000, 6379, 9090/9091 | Хранилища Langfuse |
+| app-db | 127.0.0.1:5433 | PostgreSQL 17 + pgvector: база знаний с векторами (RAG) и тикеты. Подключение: `APP_DB_URL` |
+
+`make down` останавливает окружение, данные остаются в Docker volumes.
+Полная очистка: `docker compose down -v`.
+
+## Структура
+
+```
+cmd/server         HTTP-сервер агента
+cmd/chat           консольный чат с агентом
+cmd/smoke          проверка связки модель → Langfuse
+cmd/kb             индексация базы знаний и поиск: kb index | kb search "..." | kb tool "..."
+cmd/tickets        заявки и вызов инструментов как у агента: tickets [-user u] list | tool <name> '<json>'
+cmd/migrate        применение миграций
+kb/                статьи базы знаний (markdown)
+internal/config    загрузка настроек из .env и окружения
+internal/db        пул соединений PostgreSQL + миграции (internal/db/migrations)
+internal/kb        загрузка статей, хранилище pgvector (Indexer + Retriever), инструмент search_kb
+internal/agent     агент: классификатор, ADK ChatModelAgent с инструментами, промпты
+internal/app       сборка зависимостей (Langfuse, база, модели, инструменты, агент)
+internal/memory    история диалога в рамках сессии
+internal/tickets   заявки: хранилище и инструменты get_ticket_status, create_ticket, add_ticket_comment, escalate_to_human
+internal/session   пользователь и диалог в context (инструменты не доверяют ID от модели)
+internal/dbtest    временные базы для интеграционных тестов
+internal/llm       chat-модель (с отделением <think>) и embedding-модель
+internal/observability  Langfuse callback handler для Eino (OpenTelemetry)
+```
+
+Тесты: `make test`. Интеграционные тесты создают временные базы в app-db, поэтому нужен `make up`;
+без базы они пропускаются.
